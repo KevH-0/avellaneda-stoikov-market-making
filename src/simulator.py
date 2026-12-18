@@ -31,6 +31,7 @@ class MarketSimulator:
         # Initialize numpy arrays to store simulation results
         times = np.linspace(0.0, self.T, self.n_steps + 1)
         mid_prices = np.zeros(self.n_steps + 1)
+        reservation_prices = np.zeros(self.n_steps)
         bids = np.zeros(self.n_steps)
         asks = np.zeros(self.n_steps)
         inventories = np.zeros(self.n_steps + 1, dtype=int)
@@ -50,6 +51,7 @@ class MarketSimulator:
             bid, ask = strategy.get_quotes(s, q, t)
             bids[step] = bid
             asks[step] = ask
+            reservation_prices[step] = strategy.reservation_price(s, q, t)
 
             # 2. Compute quote distances from mid-price
             delta_b = max(0.0, s - bid)
@@ -81,11 +83,22 @@ class MarketSimulator:
         return {
             "times": times, 
             "mid_prices": mid_prices,
+            "reservation_prices": reservation_prices,
             "bids": bids,
             "asks": asks,
             "inventories": inventories,
             "pnls": pnls
         }
+
+    def run_many_path(self, strategy, n_paths: int = 1000, base_seed: int = 0) -> dict:
+        # run n_paths independent paths with seeds base_seed, base_seed + 1, ...
+        final_pnl = np.zeros(n_paths)
+        final_q = np.zeros(n_paths, dtype=int)
+        for i in range(n_paths):
+            res = self.run_single_path(strategy, seed = base_seed + i)
+            final_pnl[i] = res["pnls"][-1]
+            final_q[i] = res["inventories"][-1]
+        return {"final_pnl": final_pnl, "final_q": final_q}
 
 def plot_single_path(
     res: dict,
@@ -96,7 +109,7 @@ def plot_single_path(
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    required_keys = {"times", "mid_prices", "bids", "asks", "inventories", "pnls"}
+    required_keys = {"times", "mid_prices", "reservation_prices", "bids", "asks", "inventories", "pnls"}
     missing_keys = required_keys.difference(res)
     if missing_keys:
         raise KeyError(f"Missing simulation result keys: {sorted(missing_keys)}")
@@ -110,6 +123,7 @@ def plot_single_path(
 
     # 1. Mid-price & Quotes
     price_ax.plot(times, res["mid_prices"], label="Mid-price ($S_t$)", color="black", lw=1.2)
+    price_ax.plot(quote_times, res["reservation_prices"], label="Reservation-price ($r_t$)", color="green", lw=1.0)
     price_ax.plot(quote_times, res["asks"], label="Ask ($p^a$)", color="red", ls="--", lw=0.9, alpha=0.75)
     price_ax.plot(quote_times, res["bids"], label="Bid ($p^b$)", color="blue", ls="--", lw=0.9, alpha=0.75)
     price_ax.set_title(title)
@@ -140,7 +154,8 @@ def plot_single_path(
     plt.close(fig)
 
 if __name__ == "__main__":
-    from src.model import SymmetricMarketMaker
+    from src.model import SymmetricMarketMaker, AvellanedaStoikovMarketMaker
+
 
     sim = MarketSimulator(s0=100.0, T=1.0, dt=0.005, sigma=2.0, k=1.5, A=140.0, diffusion="binomial")
     strategy = SymmetricMarketMaker(gamma=0.1, k=1.5)
